@@ -24,7 +24,7 @@ Marks:
 | Col | What the user runs | Code | Slurm command |
 |---|---|---|---|
 | S | `result.status`, every reader below | `get_statuses` / `get_status` | `sacct -P -n -j` (no `-X`) |
-| X | `result.returncode` | `get_exit_code` | `scontrol show job`, then `sacct` |
+| X | `result.exit_code` | `get_exit_code` | `scontrol show job`, then `sacct` |
 | L | `hpc status` | `list_active_jobs` | `squeue -h -o` |
 | D | `hpc status <id>` | `get_job_details` | `scontrol show job` and `sacct` |
 | H | `hpc status --history` | `list_completed_jobs` | `sacct -S` |

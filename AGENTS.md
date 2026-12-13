@@ -1,4 +1,4 @@
-# CLAUDE.md
+# AGENTS.md
 
 hpc-runner submits jobs to an HPC scheduler (SGE or Slurm) by tool
 name or job type, from a TOML config that also fixes the Environment Modules
@@ -82,7 +82,11 @@ hpc run --dry-run echo hello                      # preview a script; HPC_SCHEDU
 - A job is three values: `JobSpec` (what was asked, `None` = unspecified) →
   `resolve(spec, config, host)` → `Job` (frozen). Merge rules live only in
   `core/resolve.py`; schedulers render a `Job` and never mutate it.
-- `HPCConfig` is always passed explicitly; there is no global cache.
+- There is no global `HPCConfig` cache. Core functions (`resolve`,
+  `BaseScheduler`) take `HPCConfig` explicitly; top-level entry points
+  (`Runner`, `Pipeline`, `get_scheduler`) load via standard discovery
+  (`load_config()`) when `config` is omitted, and an explicit `config`
+  always takes precedence.
 - One `JobStatus` enum for every scheduler; `reduce_statuses()` is the only
   way several become one.
 - stderr merges into stdout unless `--stderr` is given.

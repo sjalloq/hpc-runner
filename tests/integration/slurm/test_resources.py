@@ -156,7 +156,7 @@ def test_time_limit_kill(cluster: Cluster) -> None:
     wait_rows(cluster, job, [f"{job}|TIMEOUT|0:0", f"{job}.batch|CANCELLED|0:15"])
     assert cluster.scheduler().get_exit_code(job) == 143
     assert result.wait(poll_interval=0.5, timeout=10) is JobStatus.TIMEOUT
-    assert result.returncode == 143
+    assert result.exit_code == 143
     info, extra = cluster.scheduler().get_job_details(job)
     assert (info.status, info.exit_code, extra["state"]) == (JobStatus.TIMEOUT, 143, "TIMEOUT")
     done = history_entry(cluster, job)
@@ -177,7 +177,7 @@ def test_cancelled_while_running(cluster: Cluster) -> None:
     wait_rows(cluster, job, [f"{job}|CANCELLED by {TESTER_UID}|0:0", f"{job}.batch|CANCELLED|0:15"])
     assert cluster.scheduler().get_exit_code(job) == 143
     assert result.wait(poll_interval=0.5, timeout=10) is JobStatus.CANCELLED
-    assert result.returncode == 143
+    assert result.exit_code == 143
     done = history_entry(cluster, job)
     assert (done["status"], done["exit_code"]) == ("CANCELLED", 143)
 

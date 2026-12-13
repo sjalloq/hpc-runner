@@ -67,17 +67,17 @@ class Job:
     ``"defaults"``, ``"tools.<name>"``, ``"tools.<name>.options.<key>"``,
     ``"types.<name>"``, ``"spec"``, ``"package"`` and ``"host"``.
 
-    - A field that overrides (every field but the three below) maps to the
-      one layer name that supplied its value, lists and tables included:
+    - A field that overrides (every field but the additive ones below) maps to
+      the one layer name that supplied its value, lists and tables included:
       the whole value is that layer's.
     - ``env_passthrough`` maps to a tuple of ``(name, layer)`` pairs, every
       pair with the one layer that set the list. It lists the names even
       when ``inherit_env`` makes them redundant and the field itself is
       empty.
-    - ``modules`` adds up across layers and maps to a tuple of
-      ``(module, layer)`` pairs, one per module in order.
-    - ``licenses`` and ``devices`` add up too and map to a tuple of
-      ``((name, count), layer)`` pairs: the layer that set that count.
+    - ``modules``, ``features`` and ``scheduler_args`` add up across layers
+      and map to a tuple of ``(item, layer)`` pairs, one per item in order.
+    - ``licenses``, ``devices`` and ``env_vars`` add up too and map to a
+      tuple of ``((name, value), layer)`` pairs: the layer that set each entry.
     - ``venv`` is ``"captured from VIRTUAL_ENV"``, the layer that set the
       path, ``"<layer> (disabled)"`` for ``venv = false``, or ``"package"``.
     """

@@ -136,7 +136,7 @@ def test_requeued_job_ends_with_its_final_record(cluster: Cluster) -> None:
     _wait_state(cluster, job_id, "Rr", timeout=90)
     assert cluster.scheduler().get_status(job_id) is JobStatus.RUNNING
     assert handle.wait(poll_interval=0.5, timeout=90) is JobStatus.COMPLETED
-    assert handle.returncode == 0
+    assert handle.exit_code == 0
     deadline = time.monotonic() + 30
     while (out := cluster.run(["qacct", "-j", job_id], check=False).stdout).count("jobnumber") < 2:
         assert time.monotonic() < deadline, out

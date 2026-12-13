@@ -73,7 +73,7 @@ def test_submit_wait_gives_the_same(cluster: Cluster, run: str) -> None:
     mem = options[1] if options else None
     result = submit_waited(cluster, JobSpec(command, name="waited", mem=mem))
     assert (result.final_status, result.exit_code) == (status, code)
-    assert (result.status, result.returncode) == (status, code)
+    assert (result.status, result.exit_code) == (status, code)
     job = job_id(result)
     wait_rows(cluster, job, [f"{job}|{row}", f"{job}.batch|{row}"])
 

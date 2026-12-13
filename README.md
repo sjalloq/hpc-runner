@@ -132,7 +132,7 @@ to the command line. See the
 | SGE / Open Grid Scheduler 8.1.9 | ✅ Supported |
 | Slurm 22.05, 24.11 | ✅ Supported |
 | Local (no scheduler) | ✅ Supported |
-| PBS / Torque, LSF | Planned |
+| PBS / Torque | Planned |
 
 ## Documentation
 
@@ -150,7 +150,7 @@ to the command line. See the
 
 Bug reports and ideas are welcome in
 [Issues](https://github.com/sjalloq/hpc-runner/issues). Help testing on PBS
-or LSF sites is especially useful. To build and test, see the
+sites is especially useful. To build and test, see the
 [development guide](https://sjalloq.github.io/hpc-runner/development.html).
 
 ## License

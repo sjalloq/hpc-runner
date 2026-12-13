@@ -275,7 +275,7 @@ So, as built:
 | Where the user looks | Time limit | Over memory | Exit 137 |
 |---|---|---|---|
 | `hpc run --batch --wait`, `submit(job, wait=True)` | 1 | 1 | 137 |
-| `result.wait()` then `result.returncode`; `hpc status <id>` while Slurm remembers the job | 143 | 253 | 137 |
+| `result.wait()` then `result.exit_code`; `hpc status <id>` while Slurm remembers the job | 143 | 253 | 137 |
 | `hpc status <id>` after Slurm has forgotten the job; `hpc status --history` always | 143 | 253 | 9 |
 
 - The cause of the last column: `sacct` takes 128 off an exit status above
@@ -478,6 +478,12 @@ No backend is planned. These are for when one is.
   parked. One question hangs off it: what "pipeline retry" means.
 - Stale exit sentinels on job id reuse could mislead the afterok guard
   (noted under D19, not decided).
+- `JobResult` caches terminal `status` in memory once observed
+  (`core/result.py`). Needs thought for Slurm requeues: if a handle polls a
+  job transiently reported as a terminal state (e.g. `PREEMPTED` ->
+  `CANCELLED`) before Slurm requeues it, the handle stays frozen at that
+  status. Decide whether to keep caching on `status` or only cache after
+  `wait()` / `submit(wait=True)`.
 
 ## `hpc run` (user report, 2026-11-17)
 
@@ -491,8 +497,6 @@ Not decided.
 - `cpu` takes no range (`cpu = "8-16"` → `-pe smp 8-16`). It worked
   unchecked until the typed schema (`43d6488`, v0.14.0) and was dropped
   with no decision recorded.
-- An interactive `--dry-run` shows neither the CPU count nor the qrsh
-  arguments (`_show_dry_run`, `cli/run.py:322`).
 
 ## `hpc monitor`
 

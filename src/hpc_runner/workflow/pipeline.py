@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import dataclasses
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
+from hpc_runner.core.config import load_config
 from hpc_runner.core.dependency import DependencyType, dependency_on
 from hpc_runner.core.exceptions import (
     DependencyCycleError,
@@ -68,12 +69,12 @@ class Pipeline:
         self,
         name: str = "pipeline",
         *,
-        config: HPCConfig,
+        config: HPCConfig | None = None,
         scheduler: BaseScheduler | None = None,
         host: Host | None = None,
     ) -> None:
         self.name = name
-        self.config = config
+        self.config: HPCConfig = config if config is not None else load_config()
         self.jobs: list[PipelineJob] = []
         self._name_map: dict[str, PipelineJob] = {}
         self._results: dict[str, JobResult] = {}
@@ -83,19 +84,23 @@ class Pipeline:
 
     def add(
         self,
-        spec_or_command: JobSpec | str,
+        spec_or_command: JobSpec | str | Sequence[str],
         name: str | None = None,
         depends_on: list[str | PipelineJob] | None = None,
         *,
         dependency_type: DependencyType = DependencyType.AFTEROK,
+        **spec_kwargs: Any,
     ) -> PipelineJob:
         """Add a job to the pipeline.
 
         Args:
-            spec_or_command: The step's JobSpec, or a command string
-            name: Step name (auto-generated if None)
-            depends_on: List of step names or PipelineJob objects
-            dependency_type: How this job depends on its parents
+            spec_or_command: The step's JobSpec, a command string, or a
+                sequence of command words.
+            name: Step name (auto-generated if None).
+            depends_on: List of step names or PipelineJob objects.
+            dependency_type: How this job depends on its parents.
+            **spec_kwargs: Optional fields forwarded to :class:`JobSpec`
+                (e.g. ``cpu=4``, ``mem="16G"``, ``type="gpu"``).
         """
         if name is None:
             name = f"step_{len(self.jobs) + 1}"
@@ -103,7 +108,14 @@ class Pipeline:
         if name in self._name_map:
             raise DuplicateStepError(f"Job name '{name}' already exists in pipeline")
 
-        spec = JobSpec(spec_or_command) if isinstance(spec_or_command, str) else spec_or_command
+        if isinstance(spec_or_command, JobSpec):
+            spec = (
+                dataclasses.replace(spec_or_command, **spec_kwargs)
+                if spec_kwargs
+                else spec_or_command
+            )
+        else:
+            spec = JobSpec(spec_or_command, **spec_kwargs)
 
         dependencies: list[PipelineJob] = []
         if depends_on:
@@ -185,9 +197,8 @@ class Pipeline:
                     )
                 # An array parent records its tasks for the per-task guard.
                 dependencies.append(dependency_on(parent_result, pjob.dependency_type))
-            spec = dataclasses.replace(
-                pjob.spec, dependencies=dependencies, name=f"{self.name}_{pjob.name}"
-            )
+            job_name = pjob.spec.name if pjob.spec.name is not None else f"{self.name}_{pjob.name}"
+            spec = dataclasses.replace(pjob.spec, dependencies=dependencies, name=job_name)
             job = resolve(spec, self.config, host)
 
             # Submit
@@ -240,8 +251,9 @@ class Pipeline:
         *unknown_after* are as for :meth:`JobResult.wait`: a job UNKNOWN for
         *unknown_after* seconds stops being waited for.
 
-        An array step's status is its tasks' common status when they agree;
-        otherwise the first task (in index order) that did not complete.
+        An array step's status is reduced across its tasks with
+        :func:`reduce_statuses`: ``COMPLETED`` only when every task is,
+        otherwise the worst task status.
 
         Returns:
             Dict mapping step names to their final :class:`JobStatus`.

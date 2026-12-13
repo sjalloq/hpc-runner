@@ -45,6 +45,7 @@ def _cpu_count(ctx: click.Context, param: click.Parameter, value: str | None) ->
 @click.option("-m", "--mem", help="Memory for the whole job (e.g., 16G, 1.5GiB)")
 @click.option("-T", "--time", "time_limit", help="Time limit (e.g., 4:00:00, 4h, 1h30m)")
 @click.option("-q", "--queue", help="Queue/partition name")
+@click.option("-p", "--project", help="Project/account name")
 @click.option("-d", "--directory", type=click.Path(exists=True), help="Working directory")
 @click.option("-t", "--type", "job_type", help="Job type from config")
 @click.option("-e", "--stderr", help="Separate stderr file pattern (default: merged into stdout)")
@@ -118,6 +119,7 @@ def run(
     mem: str | None,
     time_limit: str | None,
     queue: str | None,
+    project: str | None,
     directory: str | None,
     job_type: str | None,
     stderr: str | None,
@@ -203,6 +205,7 @@ def run(
         mem=mem,
         time=time_limit,
         queue=queue,
+        project=project,
         workdir=directory,
         stderr=stderr,
         stdout=stdout,
@@ -218,7 +221,7 @@ def run(
     job = resolve(spec, ctx.config, Host.capture())
 
     if dry_run:
-        _show_dry_run(job, scheduler, verbose=ctx.verbose)
+        _show_dry_run(job, scheduler, verbose=ctx.verbose, wait=wait)
         return
 
     if job.interactive:
@@ -348,26 +351,57 @@ def _parse_depend(values: tuple[str, ...]) -> list["Dependency"]:
     return dependencies
 
 
-def _show_dry_run(job: "Job", scheduler: "BaseScheduler", *, verbose: bool = False) -> None:
+def _format_preview_command(argv: list[str]) -> str:
+    """Format a scheduler preview argv, leaving the ``<script>`` placeholder unquoted."""
+    parts = [tok if tok == "<script>" else shlex.quote(tok) for tok in argv]
+    return " ".join(parts)
+
+
+def _show_dry_run(
+    job: "Job", scheduler: "BaseScheduler", *, verbose: bool = False, wait: bool = False
+) -> None:
     """Display what would be submitted."""
     script = scheduler.preview(job, verbose=verbose)  # raises before printing if unsupported
+    is_local = scheduler.name == "local"
     mode = "interactive" if job.interactive else "batch"
     lines = [
         f"[bold]Scheduler:[/bold] {scheduler.name}",
         f"[bold]Mode:[/bold] {mode}",
-        f"[bold]Job name:[/bold] {job.name}",
-        f"[bold]Command:[/bold] {job.command}",
-        f"[bold]venv:[/bold] {escape(job.venv) if job.venv else 'none'}",
     ]
+    if not is_local:
+        submit_cmd = _format_preview_command(scheduler.preview_command(job, wait=wait))
+        lines.append(f"[bold]Submit:[/bold] {escape(submit_cmd)}")
+    lines.extend(
+        [
+            f"[bold]Job name:[/bold] {escape(job.name)}",
+            f"[bold]Command:[/bold] {escape(job.command)}",
+            f"[bold]venv:[/bold] {escape(job.venv) if job.venv else 'none'}",
+        ]
+    )
+    if job.cpu is not None:
+        lines.append(f"[bold]cpu:[/bold] {job.cpu}")
+    note = " [dim](ignored by local)[/dim]" if is_local else ""
+    if job.queue is not None:
+        lines.append(f"[bold]queue:[/bold] {escape(job.queue)}{note}")
+    if job.project is not None:
+        lines.append(f"[bold]project:[/bold] {escape(job.project)}{note}")
     if job.mem is not None:
-        lines.append(f"[bold]mem:[/bold] {job.mem}")
+        lines.append(f"[bold]mem:[/bold] {job.mem}{note}")
     if job.time is not None:
-        lines.append(f"[bold]time:[/bold] {job.time}")
+        lines.append(f"[bold]time:[/bold] {job.time}{note}")
+    if job.licenses:
+        lic = ", ".join(f"{k}={v}" for k, v in job.licenses.items())
+        lines.append(f"[bold]licenses:[/bold] {escape(lic)}{note}")
+    if job.devices:
+        dev = ", ".join(f"{k}={v}" for k, v in job.devices.items())
+        lines.append(f"[bold]devices:[/bold] {escape(dev)}{note}")
+    if job.features:
+        lines.append(f"[bold]features:[/bold] {escape(', '.join(job.features))}{note}")
     if job.array is not None:
         lines.append(f"[bold]Array job:[/bold] {job.array.range_str} ({job.array.count} tasks)")
     passthrough = job.scheduler_args
     if passthrough:
-        lines.append(f"[bold]Scheduler passthrough:[/bold] {' '.join(passthrough)}")
+        lines.append(f"[bold]Scheduler passthrough:[/bold] {escape(' '.join(passthrough))}{note}")
     console.print(
         Panel.fit(
             "\n".join(lines),

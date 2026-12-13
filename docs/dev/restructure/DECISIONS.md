@@ -389,6 +389,9 @@ mess dates from batch having been the original default; it is cleaned up:
 1. `interactive` becomes an attribute on `JobSpec`. CLI sets it true unless
    `--batch`/`--array`; API default false; config layers may set it (a GUI
    type can declare `interactive = true`); spec beats config.
+   *(Updated 2026-12-13: `interactive` removed from config schema; it is
+   per-invocation on `JobSpec` only, and `hpc run` is always interactive
+   unless `--batch` or `--array` is passed.)*
 2. `scheduler.submit(job)` reads `job.interactive`; the `interactive=`
    parameter on `submit` is deleted.
 3. `QRSH_COMPATIBLE` is replaced by a per-renderer "valid for interactive"

@@ -305,6 +305,15 @@ class SlurmScheduler(BaseScheduler):
             )
         return self._render_batch(job, verbose=verbose)
 
+    def preview_command(self, job: Job, *, wait: bool = False) -> list[str]:
+        """Return the ``sbatch`` or ``srun`` command line :meth:`submit` would run."""
+        self._check(job)
+        if job.interactive:
+            return self._build_srun_command(job, "<script>")
+        if wait:
+            return ["sbatch", "--wait", "<script>"]
+        return ["sbatch", "<script>"]
+
     def _render_batch(self, job: Job, verbose: bool = False) -> str:
         """Render the sbatch script: every option is a ``#SBATCH`` directive."""
         return render_template(

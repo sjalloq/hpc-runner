@@ -63,4 +63,4 @@ def test_suspended_job_is_waited_through(cluster: Cluster) -> None:
     assert cluster.scheduler().get_status(job_id) is JobStatus.SUSPENDED
     cluster.resume_job(job_id)
     assert handle.wait(poll_interval=0.5, timeout=60) is JobStatus.COMPLETED
-    assert handle.returncode == 0
+    assert handle.exit_code == 0

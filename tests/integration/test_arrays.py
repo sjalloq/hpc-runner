@@ -39,7 +39,7 @@ def test_array_1_to_5(cluster: Cluster) -> None:
         5: JobStatus.COMPLETED,
     }
     assert tasks.overall is JobStatus.FAILED and tasks.failed == [3] and tasks.is_terminal
-    assert result.returncode == 1
+    assert result.exit_code == 1
     # The base id, as `hpc status <id>` or scheduler.result(id) asks: the whole
     # array, whatever order the accounting lists the task records in. With no
     # range it reduces the records the accounting has (D19), all five of them

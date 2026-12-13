@@ -1,108 +1,78 @@
 Getting Started
 ===============
 
-This guide gets you from “installed” to a first successful submission.
-
-
 Install
 -------
 
-In a virtual environment:
-
 .. code-block:: bash
 
-   pip install hpc-runner
+   pipx install hpc-runner     # or: pip install hpc-runner
 
+Create a config
+---------------
 
-Quick start: run a job
-----------------------
-
-Run a command on the cluster. By default it runs interactively (SGE
-``qrsh``, Slurm ``srun``) and its output streams to your terminal:
-
-.. code-block:: bash
-
-   hpc run python -c 'print("hello")'
-
-Submit as a batch job and return immediately:
-
-.. code-block:: bash
-
-   hpc run --batch python train.py
-
-Show what would be submitted without actually submitting:
-
-.. code-block:: bash
-
-   hpc run --dry-run python train.py
-
-Pass raw scheduler arguments as one quoted string with ``-S``/``--scheduler-args``:
-
-.. code-block:: bash
-
-   hpc run -S '-l gpu=1 -P proj' python train.py     # SGE flags
-   hpc run -S '--nice=500' python train.py           # Slurm flags
-
-Use a named job type from the config:
-
-.. code-block:: bash
-
-   hpc run -t gpu --cpu 4 python train.py
-
-Pass the command as separate words, as you would type it. A quoted
-``"python train.py"`` is one word, so the job would look for a program with
-a space in its name.
-
-
-Pick a scheduler
-----------------
-
-An installation has one scheduler, and hpc-runner is told which; it never
-probes ``PATH`` or the environment to guess. Name it in the config (see
-:doc:`configuration`), usually once in the project or site file:
-
-.. code-block:: toml
-
-   config_version = 1
-   scheduler = "sge"
-
-(``"sge"``, ``"slurm"`` or ``"local"``), or with ``HPC_SCHEDULER`` in the environment, which overrides the config:
-
-.. code-block:: bash
-
-   export HPC_SCHEDULER=sge
-
-With neither, every command that needs a scheduler stops with an error
-saying where to set it. See the compatibility table on the :doc:`index`
-page for the schedulers this release supports, and :doc:`sge` and
-:doc:`slurm` for what each one needs.
-
-``HPC_SCHEDULER=local hpc run ...`` runs the job on this machine, through the
-same generated script with the same ``module purge`` and ``module load``
-lines, so a workstation without a scheduler still gets the configured tool
-versions.
-
-
-First config
-------------
-
-Create a starter ``hpc-runner.toml`` in the current directory (put it at
+Generate a starter ``hpc-runner.toml`` in the current directory (run it at
 your git root to make it the project config; safe to commit):
 
 .. code-block:: bash
 
    hpc config init
 
-Then open the file and set your site defaults, e.g. a default queue (an
-SGE queue or a Slurm partition):
+Pick your scheduler (``"sge"``, ``"slurm"``, or ``"local"``) and set site
+defaults. hpc-runner never guesses the scheduler from ``PATH``:
 
 .. code-block:: toml
 
    config_version = 1
+   scheduler = "sge"           # or "slurm" or "local"
 
    [defaults]
+   cpu = 1
+   mem = "4G"
+   time = "1:00:00"
    queue = "batch.q"
 
-Run ``hpc config check`` after editing to validate it.
+   [schedulers.sge]
+   parallel_environment = "smp"
+   memory_resource = "mem_free"
+   time_resource = "h_rt"
 
-See :doc:`configuration` for the full configuration format and examples.
+Validate after editing:
+
+.. code-block:: bash
+
+   hpc config check
+
+You can override the scheduler per command with ``HPC_SCHEDULER``—for example,
+to run locally with the same module environment:
+
+.. code-block:: bash
+
+   HPC_SCHEDULER=local hpc run make sim
+
+Run your first jobs
+-------------------
+
+.. code-block:: bash
+
+   # Interactive (default): output streams here, hpc waits for completion
+   hpc run python -c 'print("hello")'
+
+   # Batch: submit and return immediately
+   hpc run --batch python train.py
+
+   # Batch and wait until finished (exits with the job's exit code)
+   hpc run --batch --wait python train.py
+
+   # Preview the submit command and generated script without submitting
+   hpc run --dry-run --cpu 4 --mem 16G python train.py
+
+   # Use a named job type from config
+   hpc run --batch -t gpu python train.py
+
+   # Pass raw scheduler flags as a quoted string
+   hpc run -S '-l scratch=50G' python train.py      # SGE
+   hpc run -S '--nice=500' python train.py          # Slurm
+
+Pass the command as separate words, as you would type it (not wrapped in one
+quoted string). See :doc:`configuration` and :doc:`cli` for details.

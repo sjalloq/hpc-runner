@@ -364,7 +364,7 @@ class TestFinishedArrayBaseId:
             assert tasks.tasks[3] is JobStatus.UNKNOWN
             assert res.status is JobStatus.UNKNOWN and not res.status.is_terminal
             flushed.add("3")
-            assert res.status is JobStatus.FAILED and res.returncode == 1
+            assert res.status is JobStatus.FAILED and res.exit_code == 1
 
     def test_array_handle_status_and_drill_down(self, fx, scheduler):
         from hpc_runner.core.array import ArrayRange

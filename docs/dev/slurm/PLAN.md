@@ -63,8 +63,8 @@ Decided by the user 2026-11-21 and built the same day. The layers are
 
 | Keys | Rule | Why |
 |---|---|---|
-| `modules`, `licenses`, `devices` | Add up across layers. Same licence or device name: the later count wins | The job consumes them; a type that pulls in two tools needs both tools' modules and licences |
-| Every other key, including `features`, `env_vars`, `env_prepend`, `env_append`, `env_unset`, `env_passthrough`, `scheduler_args` | A layer that sets the key replaces what earlier layers set; a layer that does not set it inherits | They say where and how the job runs |
+| `modules`, `licenses`, `devices`, `features`, `env_vars`, `scheduler_args` | Add up across layers (updated 2026-12-13: `features`, `env_vars` and `scheduler_args` moved from overriding to additive so CLI flags like `-E`/`--feature`/`-S` and local overrides don't wipe earlier layers). Same map key: later layer wins | Tools, types and CLI flags compose onto defaults |
+| Every other key, including `env_prepend`, `env_append`, `env_unset`, `env_passthrough` | A layer that sets the key replaces what earlier layers set; a layer that does not set it inherits | They say where and how the job runs |
 | `modules_path`, `modules_path_append` | Set in `[defaults]` only; an unknown key in a tool or a type. Stay on `JobSpec`, for a Python caller with no config file; a `JobSpec` value replaces the one in `[defaults]` | They say where the site's modules are read from, once |
 
 - A layer cannot drop a module, licence or device it inherited.

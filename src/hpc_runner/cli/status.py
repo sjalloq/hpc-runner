@@ -70,7 +70,6 @@ def _format_datetime(dt: object) -> str:
 @click.option("--all", "-a", "all_users", is_flag=True, help="Show all users' jobs")
 @click.option("--json", "-j", "use_json", is_flag=True, help="Output as JSON")
 @click.option("--verbose", "-v", "verbose", is_flag=True, help="Show extra columns/fields")
-@click.option("--watch", is_flag=True, help="Watch mode (refresh periodically)")
 @pass_context
 def status(
     ctx: Context,
@@ -80,7 +79,6 @@ def status(
     all_users: bool,
     use_json: bool,
     verbose: bool,
-    watch: bool,
 ) -> None:
     """Check job status.
 
@@ -95,9 +93,6 @@ def status(
         raise click.UsageError("Cannot combine JOB_ID with --history.")
     if since_value:
         history = True
-    if watch:
-        console.print("[yellow]--watch is not yet implemented.[/yellow]")
-        return
 
     from hpc_runner.schedulers import get_scheduler
 

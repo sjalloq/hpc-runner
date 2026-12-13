@@ -133,6 +133,75 @@ class TestRunCommand:
         assert result.exit_code == 0
         assert "Mode: interactive" in result.output
 
+    def test_dry_run_shows_submit_command_and_project(self, runner, sge_dirs, monkeypatch):
+        """Dry run shows the qrsh/qsub command line and resolved resources."""
+        monkeypatch.setenv("HPC_SCHEDULER", "sge")
+        interactive = runner.invoke(
+            cli, ["run", "--dry-run", "--cpu", "4", "--project", "ml", "echo", "hi"]
+        )
+        assert interactive.exit_code == 0
+        assert "Submit: qrsh -now no -cwd -V" in interactive.output
+        assert "-pe smp 4" in interactive.output
+        assert "-P ml" in interactive.output
+        assert "cpu: 4" in interactive.output
+        assert "project: ml" in interactive.output
+
+        batch = runner.invoke(
+            cli, ["run", "--dry-run", "--batch", "--wait", "-p", "ml", "echo", "hi"]
+        )
+        assert batch.exit_code == 0
+        assert "Submit: qsub -sync y <script>" in batch.output
+        assert "#$ -P ml" in batch.output
+
+    def test_dry_run_slurm_commands(self, runner, monkeypatch):
+        """Dry run shows srun/sbatch commands for Slurm."""
+        monkeypatch.setenv("HPC_SCHEDULER", "slurm")
+        interactive = runner.invoke(
+            cli, ["run", "--dry-run", "--cpu", "4", "--project", "ml", "echo", "hi"]
+        )
+        assert interactive.exit_code == 0
+        assert "Submit: srun " in interactive.output
+        assert "--cpus-per-task=4" in interactive.output
+        assert "--account=ml" in interactive.output
+        assert " <script>" in interactive.output
+
+        batch = runner.invoke(cli, ["run", "--dry-run", "--batch", "echo", "hi"])
+        assert batch.exit_code == 0
+        assert "Submit: sbatch <script>" in batch.output
+
+        waited = runner.invoke(cli, ["run", "--dry-run", "--batch", "--wait", "echo", "hi"])
+        assert waited.exit_code == 0
+        assert "Submit: sbatch --wait <script>" in waited.output
+
+    def test_dry_run_local_omits_submit_and_marks_ignored_cluster_fields(self, runner, monkeypatch):
+        """Local dry run hides Submit: and marks cluster-only fields as ignored."""
+        monkeypatch.setenv("HPC_SCHEDULER", "local")
+        result = runner.invoke(
+            cli,
+            [
+                "run",
+                "--dry-run",
+                "--cpu",
+                "4",
+                "--mem",
+                "8G",
+                "--project",
+                "ml",
+                "--feature",
+                "bigmem",
+                "-S",
+                "-p -500",
+                "echo",
+                "hi",
+            ],
+        )
+        assert result.exit_code == 0
+        assert "cpu: 4" in result.output
+        assert "Submit:" not in result.output
+        assert "project: ml (ignored by local)" in result.output
+        assert "features: bigmem (ignored by local)" in result.output
+        assert "Scheduler passthrough: -p -500 (ignored by local)" in result.output
+
     def test_batch_flag_selects_batch_mode(self, runner, temp_dir):
         """--batch switches the dry run to batch mode."""
         result = runner.invoke(cli, ["run", "--dry-run", "--batch", "echo", "hello"])
@@ -612,7 +681,7 @@ class TestEnvRequestWaitOptions:
         assert "#$ -l y=1" in out
 
     def test_the_command_line_is_one_more_layer(self, runner, sge_dirs, tmp_path, monkeypatch):
-        """--license and --device add to config's; -E, --feature and -S replace config's."""
+        """--license, --device, --feature, -E and -S all add to config's."""
         (tmp_path / "hpc-runner.toml").write_text(
             'config_version = 1\nscheduler = "sge"\n[defaults]\n'
             "licenses = { xcelium_lic = 1, vcs = 1 }\ndevices = { gpu = 1 }\n"
@@ -625,18 +694,17 @@ class TestEnvRequestWaitOptions:
             runner,
             *("--license", "xcelium_lic=2", "--device", "gpu=4"),
             *("--feature", "avx2", "--feature", "fast"),
-            *("-E", "C=3", "-E", "D=4"),
+            *("-E", "B=20", "-E", "C=3"),
             *("-S", "-binding linear:1", "-S", "-masterq a.q"),
             "echo",
         )
         lines = out.split("Generated script:")[1].splitlines()
         requests = [line.split("-l ")[1].strip() for line in lines if "#$ -l " in line]
-        assert requests == ["xcelium_lic=2", "vcs=1", "gpu=4", "avx2=1", "fast=1"]
+        assert requests == ["xcelium_lic=2", "vcs=1", "gpu=4", "bigmem=1", "avx2=1", "fast=1"]
         exports = [line.split("export ")[1].strip() for line in lines if "export " in line]
-        assert [e for e in exports if e[:2] in ("A=", "B=", "C=", "D=")] == ["C=3", "D=4"]
+        assert [e for e in exports if e[:2] in ("A=", "B=", "C=")] == ["A=1", "B=20", "C=3"]
         directives = [line.split("#$ ")[1].strip() for line in lines if "#$ " in line]
-        assert "-binding linear:1 -masterq a.q" in directives
-        assert not [d for d in directives if d.startswith("-p ")]
+        assert "-p -500 -binding linear:1 -masterq a.q" in directives
 
     def test_without_the_options_the_config_values_stand(
         self, runner, sge_dirs, tmp_path, monkeypatch

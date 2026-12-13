@@ -104,7 +104,7 @@ def test_the_exit_code_is_the_submit_commands_and_the_status_is_read_after(
         result = scheduler.submit(job, wait=True, on_submit=seam.on_submit)
         calls = mock.call_count
         assert result.exit_code == code
-        assert result.returncode == code
+        assert result.exit_code == code
         assert result.final_status is status
         if status.is_terminal:
             # Read once, when the job ended: asking again runs nothing.
@@ -199,7 +199,14 @@ def test_without_wait_the_plain_command_is_used_and_the_handle_polls(
     result = scheduler.submit(make_job("true", workdir=str(tmp_path)), on_submit=announced.append)
     assert announced == [result]
     assert mock_commands.call_args_list[0].args[0][:-1] == [fixtures.submit_command]
-    assert result.final_status is None and result.exit_code is None
+    assert result.final_status is None
+    with (
+        patch.object(scheduler, "get_status", return_value=JobStatus.COMPLETED) as get_status,
+        patch.object(scheduler, "get_exit_code", return_value=3) as get_exit_code,
+    ):
+        assert result.exit_code == 3
+    get_status.assert_called_once_with(result.job_id)
+    get_exit_code.assert_called_once_with(result.job_id)
 
 
 class TestSlurmCommands:

@@ -129,41 +129,47 @@ def init(ctx: Context) -> None:
     default_config = """config_version = 1
 
 # hpc-runner configuration
-
-# The one scheduler this installation submits to: sge, or local to run jobs
-# on this machine. Required; HPC_SCHEDULER in the environment overrides it.
+#
+# Pick your scheduler: "sge", "slurm", or "local" (run on this machine).
+# Required; HPC_SCHEDULER in the environment overrides this.
 scheduler = "sge"
 
-# Script every job sources to define `module` on the nodes; empty tries the
-# standard Environment Modules locations.
+# Script sourced to define `module` on compute nodes.
+# Omit or leave empty to try the standard Environment Modules locations.
 # module_init_script = "/etc/profile.d/modules.sh"
 
 [defaults]
-# Default job settings
 cpu = 1
 mem = "4G"
 time = "1:00:00"
 # queue = "batch"
-
-# Modules to always load
+# project = "myproject"
+# modules_path = ["/site/modulefiles"]
 modules = []
 
+# Keep the [schedulers.<name>] section for your cluster and delete the others.
+
 [schedulers.sge]
-# SGE-specific settings
 parallel_environment = "smp"
 memory_resource = "mem_free"
 time_resource = "h_rt"
+# memory_per = "slot"          # set if memory_resource is a per-slot consumable
 
-# Tool-specific configurations, matched on the command's first word
+# [schedulers.slurm]
+# memory_per = "job"           # or "cpu" for --mem-per-cpu
+# kill_invalid_dependents = true
+
+# Tool-specific settings, matched on the command's first word:
 # [tools.python]
 # modules = ["python/3.11"]
 
-# One entry can stand for several commands
+# One tool entry can match several commands:
 # [tools.xcelium]
 # commands = ["xrun", "xmvlog", "xmelab"]
 # modules = ["xcelium/23.09"]
+# licenses = { xcelium_lic = 1 }
 
-# Job type configurations: a type pulls in tools, then adds its own keys
+# Named job types compose tools and add flow-specific settings:
 # [types.gpu]
 # tools = ["python"]
 # queue = "gpu"

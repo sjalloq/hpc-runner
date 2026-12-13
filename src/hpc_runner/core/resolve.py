@@ -29,7 +29,6 @@ from hpc_runner.core.units import Duration, Memory
 # Package defaults for fields that are never left unset.
 _PACKAGE_DEFAULTS: dict[str, Any] = {
     "inherit_env": True,
-    "interactive": False,
     # D9: hpc-runner always names the output file; never the scheduler default.
     "stdout": "${hpc.job_name}.${hpc.job_id}.out",
 }
@@ -44,12 +43,15 @@ _EMPTY_OUTPUT = {
 }
 _HPC_REF = re.compile(r"\$\{hpc\.([A-Za-z_][A-Za-z0-9_]*)\}")
 
-# How a key combines across layers. The job consumes modules, licences and
-# devices, so these add up: a type that pulls in two tools needs both tools'.
-# Every other key says where and how the job runs, and overrides: a layer
-# that sets it replaces what the earlier layers set, whole.
-ADDING_LISTS = frozenset({"modules"})
-ADDING_MAPS = frozenset({"licenses", "devices"})
+# How a key combines across layers. Additive keys accumulate across layers:
+# - modules: appends, drops duplicates, later version replaces earlier.
+# - features: appends, drops duplicates (first occurrence kept).
+# - scheduler_args: appends in order (duplicates kept, e.g. repeated -l).
+# - licenses, devices, env_vars: merge by key, later layer wins for same key.
+# Every other key overrides: a layer that sets it replaces what earlier
+# layers set, whole.
+ADDING_LISTS = frozenset({"modules", "features", "scheduler_args"})
+ADDING_MAPS = frozenset({"licenses", "devices", "env_vars"})
 
 # Fields that hold one value: the last layer that sets one, else the package
 # default.
@@ -63,7 +65,6 @@ _SCALARS: tuple[str, ...] = (
     "stderr",
     "inherit_env",
     "workdir",
-    "interactive",
 )
 
 # An adding list being built, each item paired with the layer that added it.
@@ -74,14 +75,19 @@ def combine_layers(earlier: Mapping[str, Any], later: Mapping[str, Any]) -> dict
     """One layer with the effect of *earlier* then *later*.
 
     Used where two config files hold the same section. ``modules`` appends
-    and drops duplicates, first occurrence kept; ``licenses`` and
-    ``devices`` add names, the later count winning; every other key is
-    replaced by *later*'s value.
+    and drops duplicates (later version replaces earlier); ``features``
+    appends and drops duplicates; ``scheduler_args`` appends in order;
+    ``licenses``, ``devices`` and ``env_vars`` merge by key, later winning;
+    every other key is replaced by *later*'s value.
     """
     result = dict(earlier)
     for key, value in later.items():
-        if key in ADDING_LISTS and key in result:
+        if key == "modules" and key in result:
             result[key] = _add_modules(result[key], value)
+        elif key == "features" and key in result:
+            result[key] = _unique([*result[key], *value])
+        elif key == "scheduler_args" and key in result:
+            result[key] = [*result[key], *value]
         elif key in ADDING_MAPS and key in result:
             result[key] = {**result[key], **value}
         else:
@@ -138,9 +144,11 @@ def resolve(spec: JobSpec, config: HPCConfig, host: Host) -> Job:
 
     The layers are :meth:`HPCConfig.layers_for` (``defaults``, then the
     tool or type chain) followed by the spec itself. ``modules``,
-    ``licenses`` and ``devices`` add up across the layers: modules append,
-    duplicates dropped and the first occurrence kept; a licence or device
-    named again takes the later count. Every other key overrides: the last
+    ``licenses``, ``devices``, ``features``, ``env_vars`` and
+    ``scheduler_args`` add up across the layers: modules append with newer
+    versions replacing earlier ones; features append without duplicates;
+    ``scheduler_args`` appends in order; map entries merge with the later
+    layer winning for the same key. Every other key overrides: the last
     layer that sets it supplies the whole value (an empty list or table
     clears it), else the package default applies. ``modules_path`` and
     ``modules_path_append`` are read from ``defaults`` and the spec only.
@@ -187,7 +195,7 @@ def resolve(spec: JobSpec, config: HPCConfig, host: Host) -> Job:
     origin: dict[str, str] = {}
     # Adding keys: every item with the layer that added it.
     added: dict[str, _Tracked] = {f: [] for f in ADDING_LISTS}
-    counts: dict[str, dict[str, tuple[int, str]]] = {f: {} for f in ADDING_MAPS}
+    added_maps: dict[str, dict[str, tuple[Any, str]]] = {f: {} for f in ADDING_MAPS}
 
     for layer_name, table in layers:
         for key, value in table.items():
@@ -195,10 +203,12 @@ def resolve(spec: JobSpec, config: HPCConfig, host: Host) -> Job:
                 continue  # e.g. "command" in a hand-built config: never from config
             if key in DEFAULTS_ONLY_FIELDS and layer_name not in ("defaults", "spec"):
                 raise ConfigError(f"[{layer_name}] {key}: unknown key")
-            if key in ADDING_LISTS:
+            if key == "scheduler_args":
+                added[key] += [(item, layer_name) for item in value]
+            elif key in ADDING_LISTS:
                 added[key] += [(item, layer_name) for item in _unique(value)]
             elif key in ADDING_MAPS:
-                counts[key].update({name: (count, layer_name) for name, count in value.items()})
+                added_maps[key].update({name: (val, layer_name) for name, val in value.items()})
             else:
                 scalars[key] = value
                 origin[key] = layer_name
@@ -314,25 +324,42 @@ def resolve(spec: JobSpec, config: HPCConfig, host: Host) -> Job:
 
     def count_map(field: str) -> Mapping[str, int]:
         provenance[field] = tuple(
-            ((name, count), layer) for name, (count, layer) in counts[field].items()
+            ((name, count), layer) for name, (count, layer) in added_maps[field].items()
         )
-        return MappingProxyType({name: count for name, (count, _) in counts[field].items()})
+        return MappingProxyType({name: count for name, (count, _) in added_maps[field].items()})
 
-    features = override_list("features")
+    env_vars_entries = [
+        (k, exp(str(val), f"{layer}: env_vars.{k}"), layer)
+        for k, (val, layer) in added_maps["env_vars"].items()
+    ]
+    provenance["env_vars"] = tuple(((k, v), layer) for k, v, layer in env_vars_entries)
+    env_vars = MappingProxyType({k: v for k, v, _ in env_vars_entries})
 
-    args_layer = provenance["scheduler_args"] = origin.get("scheduler_args", "package")
-    scheduler_args = tuple(
-        exp(arg, f"{args_layer}: scheduler_args") for arg in scalars.get("scheduler_args") or ()
-    )
+    seen_features: set[str] = set()
+    feature_entries: _Tracked = []
+    for item, layer in added["features"]:
+        if item not in seen_features:
+            seen_features.add(item)
+            feature_entries.append((item, layer))
+    provenance["features"] = tuple(feature_entries)
+    features = tuple(item for item, _ in feature_entries)
 
-    # Dependencies and array come from the spec only: they are per
-    # invocation, so a config layer has nothing meaningful to say about them.
+    arg_entries: _Tracked = [
+        (exp(arg, f"{layer}: scheduler_args"), layer) for arg, layer in added["scheduler_args"]
+    ]
+    provenance["scheduler_args"] = tuple(arg_entries)
+    scheduler_args = tuple(arg for arg, _ in arg_entries)
+
+    # Dependencies, array and interactive come from the spec only: they are
+    # per invocation, so a config layer has nothing meaningful to say about them.
     dependencies = tuple(spec.dependencies)
     provenance["dependencies"] = "spec" if spec.dependencies else "package"
     array = ArrayRange.parse(str(spec.array)) if spec.array is not None else None
     provenance["array"] = "spec" if spec.array is not None else "package"
+    interactive = bool(spec.interactive) if spec.interactive is not None else False
+    provenance["interactive"] = "spec" if spec.interactive is not None else "package"
 
-    if array is not None and values["interactive"]:
+    if array is not None and interactive:
         raise NotSupportedError("array jobs cannot be interactive")
 
     return Job(
@@ -349,8 +376,9 @@ def resolve(spec: JobSpec, config: HPCConfig, host: Host) -> Job:
         scheduler_args=scheduler_args,
         dependencies=dependencies,
         array=array,
+        interactive=interactive,
         provenance=MappingProxyType(provenance),
-        env_vars=env_dict("env_vars"),
+        env_vars=env_vars,
         env_prepend=env_dict("env_prepend"),
         env_append=env_dict("env_append"),
         modules=tuple(value for value, _ in modules),

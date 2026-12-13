@@ -24,7 +24,7 @@ from hpc_runner.core.units import Duration, Memory
 CONFIG_VERSION = 1
 
 #: JobSpec fields that only make sense per invocation, never in config.
-PER_INVOCATION_FIELDS = frozenset({"command", "type", "dependencies", "array"})
+PER_INVOCATION_FIELDS = frozenset({"command", "type", "dependencies", "array", "interactive"})
 
 #: Top-level keys of a config file.
 TOP_LEVEL_KEYS = (
@@ -218,7 +218,6 @@ FIELD_VALIDATORS: dict[str, Callable[[Any], Any]] = {
     "devices": _count_map,
     "features": _str_list,
     "scheduler_args": _str_list,
-    "interactive": _bool,
 }
 
 #: Job keys accepted in ``[defaults]`` only (and on a ``JobSpec``): where the

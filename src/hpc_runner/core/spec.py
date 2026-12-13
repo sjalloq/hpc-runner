@@ -19,9 +19,10 @@ class JobSpec:
 
     ``None`` means "not specified": ``resolve()`` fills it from config, then
     from the package default. The spec is the last layer and combines with
-    config as a config layer does: ``modules``, ``licenses`` and ``devices``
-    add to the config's; any other field that is set replaces the config's
-    value whole, and an empty list or dict clears it.
+    config as a config layer does: ``modules``, ``licenses``, ``devices``,
+    ``features``, ``env_vars`` and ``scheduler_args`` add to the config's;
+    any other field that is set replaces the config's value whole, and an
+    empty list or dict clears it.
     A spec does no config or environment access and no validation beyond
     types; it may be built up incrementally.
 

@@ -109,7 +109,8 @@ class TestResolve:
         assert ["modules", "site/1", "defaults"] in rows
         assert ["modules", "xcelium/23", "tools.xrun"] in rows
         assert ["modules", "slang/0.9", "tools.slang"] in rows
-        assert ["scheduler_args", "-binding linear:1", "defaults"] in rows
+        assert ["scheduler_args", "-binding", "defaults"] in rows
+        assert ["scheduler_args", "linear:1", "defaults"] in rows
         assert ["features", "bigmem", "defaults"] in rows
         assert ["licenses", "xcelium=1", "defaults"] in rows
         assert ["inherit_env", "true", "package"] in rows

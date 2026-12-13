@@ -323,6 +323,16 @@ class SGEScheduler(BaseScheduler):
             )
         return self._render_batch(job, _PREVIEW_SCRIPT_PATH, keep_script=True, verbose=verbose)
 
+    def preview_command(self, job: Job, *, wait: bool = False) -> list[str]:
+        """Return the ``qsub`` or ``qrsh`` command line :meth:`submit` would run."""
+        self._check_dependencies(job)
+        self.check_options(job)
+        if job.interactive:
+            return self._build_qrsh_command(job, "<script>")
+        if wait:
+            return ["qsub", "-sync", "y", "<script>"]
+        return ["qsub", "<script>"]
+
     def _check_dependencies(self, job: Job) -> None:
         """Refuse a dependency SGE cannot honour rather than degrade it.
 

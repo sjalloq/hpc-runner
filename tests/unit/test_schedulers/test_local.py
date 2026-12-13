@@ -53,7 +53,7 @@ class TestLocalScheduler:
 
         assert result.job_id is None
         assert result.exit_code == 0
-        assert result.returncode == 0
+        assert result.exit_code == 0
 
     def test_submit_failing_job(self, temp_dir):
         """Test submitting a failing job."""
@@ -62,7 +62,7 @@ class TestLocalScheduler:
 
         result = scheduler.submit(job)
 
-        assert result.returncode == 1
+        assert result.exit_code == 1
 
     def test_job_status_running(self, temp_dir):
         """Test getting status of running job."""
@@ -93,7 +93,7 @@ class TestLocalScheduler:
         scheduler = LocalScheduler(HPCConfig())
         result = scheduler.submit(make_job("exit 113", workdir=str(temp_dir)))
         assert result.wait(poll_interval=0.05) == JobStatus.SKIPPED
-        assert result.returncode == 113
+        assert result.exit_code == 113
 
     def test_get_statuses_bulk(self, temp_dir):
         scheduler = LocalScheduler(HPCConfig())
@@ -293,7 +293,7 @@ class TestLocalScheduler:
         result = scheduler.submit(job)
         result.wait(poll_interval=0.05)
 
-        assert result.returncode == 0
+        assert result.exit_code == 0
         stdout_path = result.stdout_path
         content = stdout_path.read_text().strip()
         assert content == "true"
@@ -313,7 +313,7 @@ class TestLocalScheduler:
         result = scheduler.submit(job)
         result.wait(poll_interval=0.05)
 
-        assert result.returncode == 0
+        assert result.exit_code == 0
         stdout_path = result.stdout_path
         content = stdout_path.read_text().strip()
         assert content == "true true"
@@ -333,7 +333,7 @@ class TestLocalScheduler:
         result = scheduler.submit(job)
         result.wait(poll_interval=0.05)
 
-        assert result.returncode == 0
+        assert result.exit_code == 0
         stdout_path = result.stdout_path
         content = stdout_path.read_text().strip()
         assert content == "1.0"

@@ -34,7 +34,7 @@ def test_cancelled_while_pending_is_cancelled_with_no_exit_code(cluster: Cluster
     handle = cluster.scheduler().result(job)
     assert handle.wait(poll_interval=0.5, unknown_after=3, timeout=30) is JobStatus.CANCELLED
     wait_rows(cluster, job, [f"{job}|CANCELLED by {TESTER_UID}|0:0"])
-    assert handle.returncode is None
+    assert handle.exit_code is None
     assert cluster.scheduler().get_exit_code(job) is None
     info, extra = cluster.scheduler().get_job_details(job)
     assert (info.status, info.exit_code) == (JobStatus.CANCELLED, None)
@@ -73,7 +73,7 @@ def test_requeued_job_is_waited_through_to_its_second_run(cluster: Cluster) -> N
     assert cluster.scheduler().get_exit_code(job) is None
 
     assert handle.wait(poll_interval=1, timeout=REQUEUE_TIMEOUT) is JobStatus.COMPLETED
-    assert handle.returncode == 0
+    assert handle.exit_code == 0
     wait_rows(cluster, job, [f"{job}|COMPLETED|0:0", f"{job}.batch|COMPLETED|0:0"])
     assert sacct(cluster, job, "JobID,State", job_row_only=True) == [f"{job}|COMPLETED"]
     argv = ["sacct", "-D", "-X", "-P", "-n", "-j", job, "--format=JobID,State"]

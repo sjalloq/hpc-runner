@@ -202,7 +202,7 @@ class TestInteractiveHandle:
     def test_status_from_exit_code(self):
         assert self._interactive(0).status is JobStatus.COMPLETED
         assert self._interactive(2).status is JobStatus.FAILED
-        assert self._interactive(2).returncode == 2
+        assert self._interactive(2).exit_code == 2
 
     def test_wait_returns_immediately(self):
         res = self._interactive(0)
@@ -231,6 +231,71 @@ class TestHandleWithoutJob:
         res = _result(JobStatus.RUNNING, None)
         res.job = None
         assert res.status is JobStatus.RUNNING
+
+
+class TestTerminalCaching:
+    """Once a handle observes a terminal status or exit code, it caches it in memory."""
+
+    def test_terminal_status_and_exit_code_are_cached(self):
+        sched = MagicMock()
+        sched.get_status.side_effect = [JobStatus.RUNNING, JobStatus.COMPLETED]
+        sched.get_exit_code.return_value = 0
+        res = JobResult(scheduler=sched, job_id="42")
+
+        assert res.status is JobStatus.RUNNING
+        assert res.is_complete is True
+        assert res.status is JobStatus.COMPLETED
+        assert res.exit_code == 0
+        assert res.exit_code == 0
+
+        assert sched.get_status.call_count == 2
+        assert sched.get_exit_code.call_count == 1
+
+    def test_wait_caches_terminal_status(self):
+        sched = MagicMock()
+        sched.get_status.return_value = JobStatus.COMPLETED
+        sched.get_exit_code.return_value = 0
+        res = JobResult(scheduler=sched, job_id="42")
+
+        assert res.wait(poll_interval=0.01) is JobStatus.COMPLETED
+        assert res.is_complete is True
+        assert res.status is JobStatus.COMPLETED
+        assert res.wait(poll_interval=0.01) is JobStatus.COMPLETED
+        assert res.exit_code == 0
+
+        assert sched.get_status.call_count == 1
+        assert sched.get_exit_code.call_count == 1
+
+    def test_none_exit_code_is_not_cached(self):
+        sched = MagicMock()
+        sched.get_status.return_value = JobStatus.FAILED
+        sched.get_exit_code.side_effect = [None, 3]
+        res = JobResult(scheduler=sched, job_id="42")
+
+        assert res.exit_code is None
+        assert res.exit_code == 3
+        assert res.exit_code == 3
+        assert sched.get_exit_code.call_count == 2
+
+    @pytest.mark.parametrize("returncode", [None, 0])
+    def test_waited_unknown_status_still_queries_exit_code_once_terminal(self, returncode):
+        """None: no waiting command (local). 0: what qsub -sync y / sbatch --wait returned."""
+        from hpc_runner.core.config import HPCConfig
+        from hpc_runner.schedulers.local import LocalScheduler
+
+        sched = MagicMock()
+        sched.get_status.side_effect = [JobStatus.UNKNOWN, JobStatus.COMPLETED]
+        sched.get_exit_code.return_value = 0
+        res = JobResult(scheduler=sched, job_id="42")
+        res.wait = MagicMock(return_value=JobStatus.UNKNOWN)  # type: ignore[method-assign]
+
+        local = LocalScheduler(HPCConfig())
+        local._waited(res, returncode)
+        assert res.final_status is JobStatus.UNKNOWN
+        assert res.status is JobStatus.UNKNOWN
+        assert res.status is JobStatus.COMPLETED
+        assert res.exit_code == 0
+        assert sched.get_exit_code.call_count == 1
 
 
 class TestArrayJobResult:
@@ -275,6 +340,21 @@ class TestArrayJobResult:
         res = self._array({f"7.{i}": JobStatus.COMPLETED for i in (1, 2, 3)})
         assert res.status is JobStatus.COMPLETED
         assert res.task_statuses().failed == []
+
+    def test_statuses_are_cached_once_every_task_is_terminal(self):
+        statuses = {"7.1": JobStatus.COMPLETED, "7.2": JobStatus.RUNNING, "7.3": JobStatus.FAILED}
+        res = self._array(statuses)
+        assert res.status is JobStatus.RUNNING
+        assert res.scheduler.get_statuses.call_count == 1
+        statuses["7.2"] = JobStatus.COMPLETED
+        assert res.status is JobStatus.FAILED
+        assert res.scheduler.get_statuses.call_count == 2
+        # Terminal: the scheduler is not asked again, whatever it would say now.
+        statuses["7.3"] = JobStatus.COMPLETED
+        assert res.status is JobStatus.FAILED
+        assert res.wait(poll_interval=0) is JobStatus.FAILED
+        assert res.task_statuses().failed == [3]
+        assert res.scheduler.get_statuses.call_count == 2
 
     def test_wait_timeout(self):
         res = self._array({f"7.{i}": JobStatus.RUNNING for i in (1, 2, 3)})

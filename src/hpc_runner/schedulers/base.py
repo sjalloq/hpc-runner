@@ -505,7 +505,7 @@ class BaseScheduler(ABC):
         if isinstance(result, ArrayJobResult):
             result.final_tasks = result.task_statuses()
         if returncode is None:
-            returncode = result.returncode if status.is_terminal else None
+            returncode = result.exit_code if status.is_terminal else None
         elif returncode < 0:
             returncode = 128 - returncode
         if returncode == 0 and status is not JobStatus.COMPLETED:
@@ -513,12 +513,17 @@ class BaseScheduler(ABC):
             # deleted; a job that did not complete has no exit code of 0.
             returncode = None
         result.final_status = status
-        result.exit_code = returncode
+        if returncode is not None or status.is_terminal:
+            result._set_exit_code(returncode)
         return result
 
     @abstractmethod
     def preview(self, job: Job, *, verbose: bool = False) -> str:
         """Return the script that :meth:`submit` would write for *job*."""
+
+    def preview_command(self, job: Job, *, wait: bool = False) -> list[str]:
+        """Return the command line :meth:`submit` would invoke for *job*."""
+        return ["<script>"]
 
     @abstractmethod
     def cancel(self, job_id: str) -> bool:

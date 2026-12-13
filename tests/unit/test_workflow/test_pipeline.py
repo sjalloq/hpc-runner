@@ -558,7 +558,9 @@ class TestPipelineDependenciesAndWait:
         p = _pipeline()
         p.add("a", name="a")
         scheduler = MagicMock()
-        scheduler.submit.side_effect = lambda job: JobResult(scheduler, "1", job)
+        scheduler.submit.side_effect = lambda job: JobResult(
+            scheduler=scheduler, job_id="1", job=job
+        )
         p.submit(scheduler=scheduler)
 
         scheduler.get_statuses.side_effect = lambda ids: {"1": JobStatus.RUNNING}
@@ -621,3 +623,28 @@ class TestPipelineResultsAndStatuses:
             {"10.1": done, "10.2": JobStatus.SKIPPED, "10.3": JobStatus.FAILED, "11": done}
         )
         assert p.wait(poll_interval=0)["sims"] is JobStatus.FAILED
+
+    def test_add_accepts_list_command_and_spec_kwargs(self):
+        p = _pipeline()
+        p.add(["pytest", "-q"], name="test", cpu=4, mem="8G")
+        (job,) = _submitted_jobs(p)
+        assert job.command_words == ("pytest", "-q")
+        assert job.cpu == 4
+        assert job.name == "pipeline_test"
+
+    def test_explicit_spec_name_is_preserved(self):
+        p = _pipeline("nightly")
+        p.add(JobSpec("make build", name="custom_build"), name="build")
+        p.add("make test", name="test", depends_on=["build"])
+        build_job, test_job = _submitted_jobs(p)
+        assert build_job.name == "custom_build"
+        assert test_job.name == "nightly_test"
+
+    def test_config_is_optional(self, tmp_path, monkeypatch):
+        (tmp_path / "hpc-runner.toml").write_text(
+            'config_version = 1\nscheduler = "sge"\n[defaults]\ncpu = 3\n'
+        )
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("HPC_RUNNER_CONFIG", raising=False)
+        p = Pipeline("auto")
+        assert p.config.defaults["cpu"] == 3

@@ -289,19 +289,6 @@ class TestSingleJob:
         assert "smp" in result.output
 
 
-# ------------------------------------------------------------------ #
-# --watch
-# ------------------------------------------------------------------ #
-
-
-class TestWatch:
-    def test_watch_not_yet_implemented(self, runner, mock_scheduler):
-        with _patch_scheduler(mock_scheduler):
-            result = runner.invoke(cli, ["status", "--watch"])
-        assert result.exit_code == 0
-        assert "not yet implemented" in result.output
-
-
 def test_skipped_has_a_style():
     from hpc_runner.cli.status import _status_style
 

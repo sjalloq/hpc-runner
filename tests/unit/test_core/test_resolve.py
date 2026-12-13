@@ -84,7 +84,7 @@ class TestBasics:
         assert (job.licenses, job.devices, job.features) == ({}, {}, ())
         assert job.provenance["licenses"] == ()
         assert job.provenance["devices"] == ()
-        assert job.provenance["features"] == "package"
+        assert job.provenance["features"] == ()
 
     @pytest.mark.parametrize("field", ["licenses", "devices"])
     @pytest.mark.parametrize("count", [0, -1, 1.5, "2", True, None])
@@ -277,13 +277,11 @@ class TestConfigLayers:
             (("c", 1), "spec"),
         )
 
-    def test_interactive_from_config(self):
+    def test_interactive_never_from_config(self):
+        """interactive is per invocation; the schema rejects it and resolve ignores it."""
         cfg = _config(tools={"xterm": {"interactive": True}})
-        assert make_job("xterm", config=cfg).interactive is True
-
-    def test_spec_interactive_beats_config(self):
-        cfg = _config(tools={"xterm": {"interactive": True}})
-        assert make_job("xterm", config=cfg, interactive=False).interactive is False
+        assert make_job("xterm", config=cfg).interactive is False
+        assert make_job("xterm", config=cfg, interactive=True).interactive is True
 
     def test_array_never_from_config(self):
         """array is per invocation; the schema rejects it and resolve ignores it."""
@@ -466,10 +464,7 @@ class TestKeysThatOverride:
     @pytest.mark.parametrize(
         ("field", "values", "expected"),
         [
-            ("features", [["bigmem"], ["avx2", "fast"]], ("avx2", "fast")),
             ("env_unset", [["http_proxy"], ["https_proxy"]], ("https_proxy",)),
-            ("scheduler_args", [["-p", "-500"], ["-l", "gpu=1"]], ("-l", "gpu=1")),
-            ("env_vars", [{"A": "1", "B": "2"}, {"C": "3"}], {"C": "3"}),
             ("env_prepend", [{"PATH": "/a"}, {"LD": "/b"}], {"LD": "/b"}),
             ("env_append", [{"PATH": "/a"}, {"LD": "/b"}], {"LD": "/b"}),
         ],
@@ -488,22 +483,70 @@ class TestKeysThatOverride:
         job = make_job(type="t", config=type_, **{field: second})
         assert (getattr(job, field), job.provenance[field]) == (expected, "spec")
 
+    def test_additive_keys_combine_across_layers(self):
+        cfg = _config(
+            defaults={
+                "features": ["bigmem"],
+                "env_vars": {"A": "1", "B": "2"},
+                "scheduler_args": ["-p", "-500"],
+            },
+            tools={
+                "sim": {
+                    "features": ["avx2", "bigmem"],
+                    "env_vars": {"B": "20", "C": "3"},
+                    "scheduler_args": ["-l", "gpu=1"],
+                }
+            },
+        )
+        job = make_job(
+            "sim",
+            config=cfg,
+            features=["fast"],
+            env_vars={"D": "4"},
+            scheduler_args=["-l", "scratch=10G"],
+        )
+        assert job.features == ("bigmem", "avx2", "fast")
+        assert job.provenance["features"] == (
+            ("bigmem", "defaults"),
+            ("avx2", "tools.sim"),
+            ("fast", "spec"),
+        )
+        assert job.env_vars == {"A": "1", "B": "20", "C": "3", "D": "4"}
+        assert job.provenance["env_vars"] == (
+            (("A", "1"), "defaults"),
+            (("B", "20"), "tools.sim"),
+            (("C", "3"), "tools.sim"),
+            (("D", "4"), "spec"),
+        )
+        assert job.scheduler_args == ("-p", "-500", "-l", "gpu=1", "-l", "scratch=10G")
+        assert job.provenance["scheduler_args"] == (
+            ("-p", "defaults"),
+            ("-500", "defaults"),
+            ("-l", "tools.sim"),
+            ("gpu=1", "tools.sim"),
+            ("-l", "spec"),
+            ("scratch=10G", "spec"),
+        )
+
     def test_a_layer_that_does_not_set_the_key_inherits_it(self):
         cfg = _config(
             defaults={"features": ["bigmem"], "env_vars": {"A": "1"}},
             tools={"sim": {"cpu": 2}},
         )
         job = make_job("sim", config=cfg, queue="q")
-        assert (job.features, job.provenance["features"]) == (("bigmem",), "defaults")
-        assert (job.env_vars, job.provenance["env_vars"]) == ({"A": "1"}, "defaults")
+        assert (job.features, job.provenance["features"]) == (
+            ("bigmem",),
+            (("bigmem", "defaults"),),
+        )
+        assert (job.env_vars, job.provenance["env_vars"]) == (
+            {"A": "1"},
+            ((("A", "1"), "defaults"),),
+        )
 
     @pytest.mark.parametrize(
         ("field", "start", "empty", "expected"),
         [
-            ("features", ["bigmem"], [], ()),
             ("env_unset", ["http_proxy"], [], ()),
-            ("scheduler_args", ["-p", "-500"], [], ()),
-            ("env_vars", {"A": "1"}, {}, {}),
             ("env_prepend", {"PATH": "/a"}, {}, {}),
             ("env_append", {"PATH": "/a"}, {}, {}),
         ],
@@ -529,10 +572,10 @@ class TestKeysThatOverride:
     def test_a_replaced_value_is_never_expanded(self):
         """$VAR in a value a later layer replaced is not an error."""
         cfg = _config(
-            defaults={"env_vars": {"A": "$TEST_UNSET_REPLACED"}},
-            types={"t": {"env_vars": {"B": "1"}}},
+            defaults={"env_prepend": {"PATH": "$TEST_UNSET_REPLACED"}},
+            types={"t": {"env_prepend": {"LD": "/b"}}},
         )
-        assert make_job(type="t", config=cfg).env_vars == {"B": "1"}
+        assert make_job(type="t", config=cfg).env_prepend == {"LD": "/b"}
 
     def test_scheduler_args_keep_repeated_flags(self):
         job = make_job(scheduler_args=["-l", "b=2", "-l", "c=3"])
@@ -603,9 +646,9 @@ class TestCombineLayers:
             "modules": ["a", "b", "c"],
             "licenses": {"x": 2, "y": 1},
             "devices": {"gpu": 1},
-            "features": [],
-            "env_vars": {"B": "2"},
-            "scheduler_args": ["-l", "gpu=1"],
+            "features": ["bigmem"],
+            "env_vars": {"A": "1", "B": "2"},
+            "scheduler_args": ["-p", "-500", "-l", "gpu=1"],
         }
         assert earlier["modules"] == ["a", "b"] and earlier["licenses"] == {"x": 1, "y": 1}
 
@@ -787,7 +830,7 @@ class TestExpandedFields:
     def test_scheduler_args(self):
         job = make_job(host=make_host(env=self.ENV), scheduler_args=["-l", "x=$V"])
         assert job.scheduler_args == ("-l", "x=val")
-        assert job.provenance["scheduler_args"] == "spec"
+        assert job.provenance["scheduler_args"] == (("-l", "spec"), ("x=val", "spec"))
 
     def test_command_not_expanded(self):
         job = make_job("echo $V", host=make_host(env=self.ENV))

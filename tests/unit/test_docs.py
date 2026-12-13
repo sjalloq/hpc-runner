@@ -113,7 +113,7 @@ def test_local_snippet_runs(name, code, local_site):
     result = namespace.get("result")
     if isinstance(result, JobResult):
         assert result.wait(poll_interval=0.02) is JobStatus.COMPLETED
-        assert result.returncode == 0
+        assert result.exit_code == 0
 
 
 def _is_whole_file(text: str) -> bool:
@@ -306,3 +306,44 @@ def test_slurm_guide_state_table_is_the_one_the_parser_applies():
         assert state_to_status(state) is JobStatus[status], state
     assert rows[-1] == ["anything else", "``UNKNOWN``"]
     assert state_to_status("SOMETHING_NEW") is JobStatus.UNKNOWN
+
+
+# =============================================================================
+# The SGE guide
+# =============================================================================
+
+
+def _sge_table(title: str) -> list[list[str]]:
+    return _list_table(_section((DOCS / "sge.rst").read_text(), title))
+
+
+def test_sge_guide_gives_the_flag_for_every_option():
+    rows = _sge_table("How each option reaches SGE")
+    listed = {row[0].strip("`") for row in rows}
+    assert listed == set(SCHEDULER_OPTIONS)
+
+
+def test_sge_guide_lists_the_scheduler_settings_with_their_defaults():
+    rows = _sge_table("Scheduler settings")
+    assert {row[0].strip("`"): row[2] for row in rows} == {
+        "parallel_environment": '``"smp"``',
+        "memory_resource": '``"mem_free"``',
+        "time_resource": '``"h_rt"``',
+        "memory_per": '``"job"``',
+        "emulate_afterok": "``true``",
+        "sentinel_ttl_days": "``30``",
+    }
+    assert [row[0].strip("`") for row in rows] == list(SGEScheduler.CONFIG_KEYS)
+
+
+def test_sge_guide_hpc_variables_are_the_ones_rendered():
+    rows = _sge_table("``${hpc.*}`` variables")
+    assert len(rows) == len(SGEScheduler.HPC_VARS)
+    for name, in_script, in_path in rows:
+        key = name.strip("`")[len("${hpc.") : -1]
+        assert in_script.strip("`") == SGEScheduler.HPC_VARS[key]
+        if key in ("cpus", "tmpdir"):
+            assert in_path == "not allowed"
+        else:
+            expected_path = SGEScheduler.HPC_PATH_VARS.get(key, SGEScheduler.HPC_VARS[key])
+            assert in_path.strip("`") == expected_path

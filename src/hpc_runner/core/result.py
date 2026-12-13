@@ -217,7 +217,6 @@ TASK_ID_PLACEHOLDER = "${hpc.task_id}"
 _HOST_REF = "${hpc.host}"
 
 
-@dataclass
 class JobResult:
     """A handle on a submitted job.
 
@@ -240,30 +239,54 @@ class JobResult:
     returned and ``final_status`` the status read after it.
     """
 
-    scheduler: BaseScheduler
-    job_id: str | None  # None for a completed interactive run
-    job: Job | None = None  # None when rebuilt from an id via scheduler.result()
-    exit_code: int | None = None  # set for interactive and waited runs (already finished)
-    stdout_path: Path | None = None
-    stderr_path: Path | None = None
-    final_status: JobStatus | None = None  # set by a waited submission
+    def __init__(
+        self,
+        *,
+        scheduler: BaseScheduler,
+        job_id: str | None,
+        job: Job | None = None,
+        exit_code: int | None = None,
+        stdout_path: Path | None = None,
+        stderr_path: Path | None = None,
+        final_status: JobStatus | None = None,
+    ) -> None:
+        self.scheduler = scheduler
+        self.job_id = job_id
+        self.job = job
+        self.stdout_path = stdout_path
+        self.stderr_path = stderr_path
+        self.final_status = final_status
+        self._exit_code = exit_code
+        self._exit_code_known = exit_code is not None
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}(job_id={self.job_id!r}, "
+            f"exit_code={self._exit_code!r}, final_status={self.final_status!r})"
+        )
+
+    def _set_exit_code(self, code: int | None) -> None:
+        """Record a final exit code (including None for a terminal job that never ran)."""
+        self._exit_code = code
+        self._exit_code_known = True
 
     @property
     def status(self) -> JobStatus:
-        """Get current job status (queries scheduler).
+        """Get current job status (queries scheduler while active).
 
-        A waited submission's status was read when it ended and is not
-        asked for again, unless the scheduler could not say then.
+        Once a terminal status is observed (from ``status``, ``wait()``, or a
+        waited submission), it is cached on this handle in memory.
         """
-        if self.final_status is not None:
-            if self.final_status.is_terminal or self.job_id is None:
-                return self.final_status
-            return self.scheduler.get_status(self.job_id)
-        if self.exit_code is not None:
-            return JobStatus.COMPLETED if self.exit_code == 0 else JobStatus.FAILED
+        if self.final_status is not None and (self.final_status.is_terminal or self.job_id is None):
+            return self.final_status
         if self.job_id is None:
+            if self._exit_code is not None:
+                return JobStatus.COMPLETED if self._exit_code == 0 else JobStatus.FAILED
             return JobStatus.UNKNOWN
-        return self.scheduler.get_status(self.job_id)
+        status = self.scheduler.get_status(self.job_id)
+        if status.is_terminal:
+            self.final_status = status
+        return status
 
     @property
     def is_complete(self) -> bool:
@@ -271,16 +294,18 @@ class JobResult:
         return self.status.is_terminal
 
     @property
-    def returncode(self) -> int | None:
-        """Get exit code (None if not complete)."""
-        if self.exit_code is not None:
-            return self.exit_code
-        if self.final_status is not None and self.final_status.is_terminal:
-            # A waited submission that ended with no exit code: nothing ran.
+    def exit_code(self) -> int | None:
+        """Exit code of the finished job, or None if not complete or never ran."""
+        if self._exit_code is not None:
+            return self._exit_code
+        if self._exit_code_known:
             return None
         if self.job_id is None or not self.is_complete:
             return None
-        return self.scheduler.get_exit_code(self.job_id)
+        code = self.scheduler.get_exit_code(self.job_id)
+        if code is not None:
+            self._exit_code = code
+        return code
 
     def wait(
         self,
@@ -305,6 +330,8 @@ class JobResult:
         Raises:
             TimeoutError: *timeout* elapsed first.
         """
+        if self.final_status is not None and self.final_status.is_terminal:
+            return self.final_status
         if self.job_id is None:
             return self.status
         job_id = self.job_id
@@ -330,10 +357,10 @@ class JobResult:
             TimeoutError: *timeout* elapsed first.
         """
         status = self.wait(poll_interval=poll_interval, timeout=timeout)
-        exit_code = self.returncode
+        code = self.exit_code
         if status != JobStatus.COMPLETED:
-            raise JobFailedError(status, self.job_id, exit_code)
-        return exit_code
+            raise JobFailedError(status, self.job_id, code)
+        return code
 
     def cancel(self) -> bool:
         """Cancel the job. A completed interactive run cannot be cancelled."""
@@ -382,12 +409,33 @@ def _read(path: Path | None, tail: int | None) -> str | None:
     return content
 
 
-@dataclass(kw_only=True)
 class ArrayJobResult(JobResult):
     """A handle on a submitted array job; ``job_id`` is the base id."""
 
-    array: ArrayRange
-    final_tasks: ArrayJobStatus | None = None  # set by a waited submission
+    def __init__(
+        self,
+        *,
+        scheduler: BaseScheduler,
+        job_id: str | None,
+        array: ArrayRange,
+        job: Job | None = None,
+        exit_code: int | None = None,
+        stdout_path: Path | None = None,
+        stderr_path: Path | None = None,
+        final_status: JobStatus | None = None,
+        final_tasks: ArrayJobStatus | None = None,
+    ) -> None:
+        super().__init__(
+            scheduler=scheduler,
+            job_id=job_id,
+            job=job,
+            exit_code=exit_code,
+            stdout_path=stdout_path,
+            stderr_path=stderr_path,
+            final_status=final_status,
+        )
+        self.array = array
+        self.final_tasks = final_tasks
 
     def _base_id(self) -> str:
         if self.job_id is None:
@@ -405,13 +453,17 @@ class ArrayJobResult(JobResult):
     def task_statuses(self) -> ArrayJobStatus:
         """Every task's status by index, from one ``get_statuses`` call.
 
-        A waited submission's task statuses were read when it ended.
+        Once every task is terminal, the result is cached on this handle.
         """
         if self.final_tasks is not None and self.final_tasks.is_terminal:
             return self.final_tasks
         by_id = dict(zip(self.task_ids(), self.array.indices))
         statuses = self.scheduler.get_statuses(list(by_id))
-        return ArrayJobStatus({index: statuses[task_id] for task_id, index in by_id.items()})
+        result = ArrayJobStatus({index: statuses[task_id] for task_id, index in by_id.items()})
+        if result.is_terminal:
+            self.final_tasks = result
+            self.final_status = result.overall
+        return result
 
     @property
     def status(self) -> JobStatus:
@@ -420,6 +472,8 @@ class ArrayJobResult(JobResult):
         COMPLETED only when every task is; ``task_statuses()`` says which
         tasks are not.
         """
+        if self.final_status is not None and self.final_status.is_terminal:
+            return self.final_status
         return self.task_statuses().overall
 
     def task_exit_code(self, index: int) -> int | None:
@@ -485,22 +539,29 @@ class ArrayJobResult(JobResult):
         Raises:
             TimeoutError: *timeout* elapsed first.
         """
+        if self.final_status is not None and self.final_status.is_terminal:
+            return self.final_status
+        by_id = dict(zip(self.task_ids(), self.array.indices))
         final = wait_for_statuses(
             self.scheduler.get_statuses,
-            self.task_ids(),
+            list(by_id),
             poll_interval=poll_interval,
             timeout=timeout,
             unknown_after=unknown_after,
             label=f"Array job {self.job_id}",
         )
-        return reduce_statuses(final.values())
+        tasks = ArrayJobStatus({index: final[task_id] for task_id, index in by_id.items()})
+        if tasks.is_terminal:
+            self.final_tasks = tasks
+            self.final_status = tasks.overall
+        return tasks.overall
 
     def result(self, poll_interval: float = 5.0, timeout: float | None = None) -> int | None:
         """Wait for every task, then return the array's exit code (0).
 
         ``concurrent.futures`` style, as :meth:`JobResult.result`: an array
         in which any task did not finish COMPLETED raises, and the
-        exception names the failed task indices. ``returncode`` on the
+        exception names the failed task indices. ``exit_code`` on the
         handle is the scheduler's answer for the base id: 0 when every
         task exited 0, else the first non-zero task code.
 
@@ -514,7 +575,7 @@ class ArrayJobResult(JobResult):
             tasks = self.task_statuses()
             failed = tasks.failed or tasks.unfinished
             raise JobFailedError(status, self.job_id, None, failed)
-        return self.returncode
+        return self.exit_code
 
     def cancel(self) -> bool:
         """Cancel all array tasks."""

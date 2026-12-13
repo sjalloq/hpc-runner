@@ -3,7 +3,7 @@
 The one place that says where each piece of work stands. Read this first;
 update it whenever a status or a next action changes. User documentation is
 `docs/source/` (Sphinx); how the code is put together is
-`docs/source/development.rst`; how to work here is `CLAUDE.md`.
+`docs/source/development.rst`; how to work here is `AGENTS.md`.
 
 ## Next actions, in order
 
